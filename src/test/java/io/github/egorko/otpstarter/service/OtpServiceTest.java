@@ -1,9 +1,9 @@
-package ru.sifox.common.auth.otp.otpstarter.service;
+package io.github.egorko.otpstarter.service;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
-import ru.sifox.common.auth.otp.otpstarter.properties.OtpProperties;
+import io.github.egorko.otpstarter.properties.OtpProperties;
 
 import java.time.Instant;
 import java.util.Optional;

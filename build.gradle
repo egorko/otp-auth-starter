@@ -3,10 +3,11 @@ plugins {
     id 'org.springframework.boot' version '4.0.2'
     id 'io.spring.dependency-management' version '1.1.7'
     id 'maven-publish'
+    id 'signing'
 }
 
-group = 'ru.sifox.common.auth.otp'
-version = '0.0.1-SNAPSHOT'
+group = 'io.github.egorko'
+version = '0.0.2-SNAPSHOT'
 description = 'otp-starter'
 
 java {
@@ -25,7 +26,7 @@ publishing {
             pom {
                 name = 'OTP Starter'
                 description = 'Spring Boot Starter for OTP authentication'
-                url = 'https://github.com/your-repo/otp-starter' // Замените на реальный URL
+                url = 'https://github.com/egorko/otp-auth-starter'
                 
                 licenses {
                     license {
@@ -36,16 +37,16 @@ publishing {
                 
                 developers {
                     developer {
-                        id = 'developer-id'
-                        name = 'Developer Name'
-                        email = 'developer@example.com'
+                        id = 'egorko'
+                        name = 'egorko'
+                        email = 'sasa79@mail.ru' // Замените на реальный email
                     }
                 }
                 
                 scm {
-                    connection = 'scm:git:git://github.com/your-repo/otp-starter.git'
-                    developerConnection = 'scm:git:ssh://github.com/your-repo/otp-starter.git'
-                    url = 'https://github.com/your-repo/otp-starter'
+                    connection = 'scm:git:git://github.com/egorko/otp-auth-starter.git'
+                    developerConnection = 'scm:git:ssh://github.com/egorko/otp-auth-starter.git'
+                    url = 'https://github.com/egorko/otp-auth-starter'
                 }
             }
         }
@@ -54,13 +55,14 @@ publishing {
     repositories {
         maven {
             name = "OSSRH"
-            def releasesRepoUrl = "https://s01.oss.sonatype.org/service/local/staging/deploy/maven2/"
-            def snapshotsRepoUrl = "https://s01.oss.sonatype.org/content/repositories/snapshots/"
+            //def releasesRepoUrl = "https://ossrh-staging-api.central.sonatype.com/service/local/staging/deploy/maven2/"
+            def releasesRepoUrl = "https://central.sonatype.com/api/v1/publisher/deployments/maven2/"
+            def snapshotsRepoUrl = "https://central.sonatype.com/repository/maven-snapshots/"
             url = version.endsWith('SNAPSHOT') ? snapshotsRepoUrl : releasesRepoUrl
-            
+
             credentials {
-                username = System.getenv("MAVEN_USERNAME")
-                password = System.getenv("MAVEN_PASSWORD")
+                username = project.findProperty("MAVEN_USERNAME") ?: System.getenv("MAVEN_USERNAME")
+                password = project.findProperty("MAVEN_PASSWORD") ?: System.getenv("MAVEN_PASSWORD")
             }
         }
     }
@@ -68,6 +70,17 @@ publishing {
 
 repositories {
     mavenCentral()
+}
+
+signing {
+    def signingKey = project.findProperty("signing.secretKey")
+    def signingPassword = project.findProperty("signing.password") ?: ""
+
+    if (signingKey) {
+        useInMemoryPgpKeys(signingKey, signingPassword)
+    }
+
+    sign publishing.publications.mavenJava
 }
 
 configurations {

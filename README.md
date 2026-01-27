@@ -9,14 +9,14 @@ Spring Boot Starter для реализации функционала одно�
 ### Gradle
 ```gradle
 dependencies {
-    implementation 'ru.sifox.common.auth.otp:otp-starter:0.0.1-SNAPSHOT'
+    implementation 'io.github.egorko:otp-starter:0.0.1-SNAPSHOT'
 }
 ```
 
 ### Maven
 ```xml
 <dependency>
-    <groupId>ru.sifox.common.auth.otp</groupId>
+    <groupId>io.github.egorko</groupId>
     <artifactId>otp-starter</artifactId>
     <version>0.0.1-SNAPSHOT</version>
 </dependency>
@@ -26,16 +26,16 @@ dependencies {
 
 Все настройки осуществляются через префикс `otp` в `application.yaml` или `application.properties`.
 
-| Параметр | Описание | Значение по умолчанию |
-| :--- | :--- | :--- |
-| `otp.phone-mask` | Маска номера телефона для валидации (x - цифра) | `7xxxxxxxxxx` |
-| `otp.code-length` | Длина генерируемого кода | `6` |
-| `otp.ttl-sec` | Время жизни кода в секундах | `300` |
-| `otp.max-attempts` | Максимальное количество попыток ввода кода | `5` |
-| `otp.min-resend-interval-sec` | Минимальный интервал между повторными отправками (сек) | `30` |
-| `otp.daily-limit` | Дневной лимит отправок на один номер | `5` |
-| `otp.dev-return-code` | Если `true`, сервис будет возвращать код в ответе (для тестирования) | `false` |
-| `otp.request-id-required` | Если `true`, параметр `requestId` обязателен при верификации | `true` |
+| Параметр | Описание                                                                                | Значение по умолчанию |
+| :--- |:----------------------------------------------------------------------------------------|:----------------------|
+| `otp.phone-mask` | Маска номера телефона для валидации (x - цифра). Если пусто - валидация не производится | null                  |
+| `otp.code-length` | Длина генерируемого кода                                                                | `6`                   |
+| `otp.ttl-sec` | Время жизни кода в секундах                                                             | `300`                 |
+| `otp.max-attempts` | Максимальное количество попыток ввода кода                                              | `5`                   |
+| `otp.min-resend-interval-sec` | Минимальный интервал между повторными отправками (сек)                                  | `30`                  |
+| `otp.daily-limit` | Дневной лимит отправок на один номер                                                    | `5`                   |
+| `otp.dev-return-code` | Если `true`, сервис будет возвращать код в ответе (для тестирования)                    | `false`               |
+| `otp.request-id-required` | Если `true`, параметр `requestId` обязателен при верификации                            | `true`                |
 
 ## Интерфейсы для переопределения
 

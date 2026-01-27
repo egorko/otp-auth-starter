@@ -1,17 +1,33 @@
-package ru.sifox.common.auth.otp.otpstarter.mock;
+package io.github.egorko.otpstarter.mock;
 
 import org.springframework.stereotype.Component;
-import ru.sifox.common.auth.otp.otpstarter.service.OtpStore;
+import io.github.egorko.otpstarter.service.OtpStore;
 
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 
+/**
+ * Реализация {@link OtpStore} в памяти для тестирования и разработки.
+ */
 @Component
 public class InMemoryOtpStore implements OtpStore {
     private final Map<String, OtpRecord> byKey = new ConcurrentHashMap<>();
     private final Map<String, OtpRecord> latestByMsisdn = new ConcurrentHashMap<>();
 
+    /**
+     * Конструктор по умолчанию.
+     */
+    public InMemoryOtpStore() {
+    }
+
+    /**
+     * Формирует ключ для хранения в {@link Map}.
+     *
+     * @param msisdn номер телефона
+     * @param requestId идентификатор запроса
+     * @return строковый ключ
+     */
     private String key(String msisdn, String requestId) {
         return msisdn + "::" + requestId;
     }
