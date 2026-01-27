@@ -1,0 +1,11 @@
+spring:
+  application:
+    name: otp-starter
+otp:
+  codeLength: 4
+  ttlSec: 300
+  maxAttempts: 5
+  minResendIntervalSec: 30
+  dailyLimit: 5
+  devReturnCode: true
+  phone-mask: 7XXXXXXXXXX

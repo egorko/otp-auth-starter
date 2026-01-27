@@ -1,0 +1,104 @@
+plugins {
+    id 'java'
+    id 'org.springframework.boot' version '4.0.2'
+    id 'io.spring.dependency-management' version '1.1.7'
+    id 'maven-publish'
+}
+
+group = 'ru.sifox.common.auth.otp'
+version = '0.0.1-SNAPSHOT'
+description = 'otp-starter'
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(25)
+    }
+    withSourcesJar()
+    withJavadocJar()
+}
+
+publishing {
+    publications {
+        mavenJava(MavenPublication) {
+            from components.java
+            
+            pom {
+                name = 'OTP Starter'
+                description = 'Spring Boot Starter for OTP authentication'
+                url = 'https://github.com/your-repo/otp-starter' // Замените на реальный URL
+                
+                licenses {
+                    license {
+                        name = 'The Apache License, Version 2.0'
+                        url = 'http://www.apache.org/licenses/LICENSE-2.0.txt'
+                    }
+                }
+                
+                developers {
+                    developer {
+                        id = 'developer-id'
+                        name = 'Developer Name'
+                        email = 'developer@example.com'
+                    }
+                }
+                
+                scm {
+                    connection = 'scm:git:git://github.com/your-repo/otp-starter.git'
+                    developerConnection = 'scm:git:ssh://github.com/your-repo/otp-starter.git'
+                    url = 'https://github.com/your-repo/otp-starter'
+                }
+            }
+        }
+    }
+    
+    repositories {
+        maven {
+            name = "OSSRH"
+            def releasesRepoUrl = "https://s01.oss.sonatype.org/service/local/staging/deploy/maven2/"
+            def snapshotsRepoUrl = "https://s01.oss.sonatype.org/content/repositories/snapshots/"
+            url = version.endsWith('SNAPSHOT') ? snapshotsRepoUrl : releasesRepoUrl
+            
+            credentials {
+                username = System.getenv("MAVEN_USERNAME")
+                password = System.getenv("MAVEN_PASSWORD")
+            }
+        }
+    }
+}
+
+repositories {
+    mavenCentral()
+}
+
+configurations {
+    mockitoAgent {
+        transitive = false
+    }
+}
+
+dependencies {
+    implementation 'org.springframework.boot:spring-boot-starter:4.0.2'
+    implementation 'org.springframework.boot:spring-boot-autoconfigure:4.0.2'
+    annotationProcessor 'org.springframework.boot:spring-boot-configuration-processor:4.0.2'
+
+    compileOnly 'org.projectlombok:lombok'
+    annotationProcessor 'org.projectlombok:lombok'
+
+    testImplementation 'org.springframework.boot:spring-boot-starter-test:4.0.2'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+    mockitoAgent 'net.bytebuddy:byte-buddy-agent:1.17.8'
+}
+
+bootJar {
+    enabled = false
+}
+
+jar {
+    enabled = true
+}
+
+tasks.named('test') {
+    useJUnitPlatform()
+    jvmArgs configurations.mockitoAgent.collect { "-javaagent:${it.absolutePath}" }
+    jvmArgs "-XX:+EnableDynamicAgentLoading"
+}
