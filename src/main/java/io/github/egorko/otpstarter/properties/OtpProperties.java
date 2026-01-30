@@ -3,12 +3,10 @@ package io.github.egorko.otpstarter.properties;
 import lombok.Getter;
 import lombok.Setter;
 import org.springframework.boot.context.properties.ConfigurationProperties;
-import org.springframework.stereotype.Component;
 
 /**
  * Настройки модуля OTP.
  */
-@Component
 @ConfigurationProperties(prefix = "otp")
 @Getter
 @Setter
@@ -48,6 +46,17 @@ public class OtpProperties {
      * Дневной лимит на количество отправленных кодов на один номер.
      */
     private int dailyLimit = 5;
+
+    /**
+     * Ограничение количества запросов в заданный интервал времени.
+     * Если 0, ограничение не применяется.
+     */
+    private int rateLimitCount = 0;
+
+    /**
+     * Интервал времени для ограничения запросов в минутах.
+     */
+    private int rateLimitIntervalMin = 10;
 
     /**
      * Флаг режима разработки: если true, возвращает код в ответе на запрос.

@@ -1,6 +1,5 @@
 package io.github.egorko.otpstarter.mock;
 
-import org.springframework.stereotype.Component;
 import io.github.egorko.otpstarter.service.OtpStore;
 
 import java.util.Map;
@@ -10,7 +9,6 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * Реализация {@link OtpStore} в памяти для тестирования и разработки.
  */
-@Component
 public class InMemoryOtpStore implements OtpStore {
     private final Map<String, OtpRecord> byKey = new ConcurrentHashMap<>();
     private final Map<String, OtpRecord> latestByMsisdn = new ConcurrentHashMap<>();

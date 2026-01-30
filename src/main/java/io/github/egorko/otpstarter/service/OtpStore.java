@@ -18,9 +18,12 @@ public interface OtpStore {
      * @param attempts количество совершенных попыток ввода
      * @param lastSentAt время последней отправки
      * @param sentCountToday количество отправленных кодов за текущие сутки
+     * @param intervalStartAt время начала текущего интервала ограничения
+     * @param sentCountInInterval количество отправленных кодов в текущем интервале
      */
     record OtpRecord(String msisdn, String requestId, String code, Instant createdAt, Instant expiresAt,
-                     int attempts, Instant lastSentAt, int sentCountToday) {}
+                     int attempts, Instant lastSentAt, int sentCountToday,
+                     Instant intervalStartAt, int sentCountInInterval) {}
 
     /**
      * Получить запись по номеру телефона и идентификатору запроса.

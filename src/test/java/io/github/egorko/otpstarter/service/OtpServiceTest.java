@@ -4,6 +4,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import io.github.egorko.otpstarter.properties.OtpProperties;
+import io.github.egorko.otpstarter.exception.OtpException;
 
 import java.time.Instant;
 import java.util.Optional;
@@ -65,7 +66,7 @@ class OtpServiceTest {
 
         var record = new OtpStore.OtpRecord(
                 msisdn, requestId, code, Instant.now(), Instant.now().plusSeconds(60),
-                0, Instant.now(), 1
+                0, Instant.now(), 1, Instant.now(), 1
         );
 
         when(store.getLatestByMsisdn(msisdn)).thenReturn(Optional.of(record));
@@ -86,5 +87,72 @@ class OtpServiceTest {
 
         var ex = assertThrows(IllegalArgumentException.class, () -> otpService.verifyCode(msisdn, null, code));
         assertEquals("requestId is required", ex.getMessage());
+    }
+
+    @Test
+    void shouldEnforceRateLimit() {
+        properties.setPhoneMask("7xxxxxxxxxx");
+        properties.setRateLimitCount(2);
+        properties.setRateLimitIntervalMin(1);
+        properties.setMinResendIntervalSec(0); // Disable resend interval for this test
+        String msisdn = "79001112233";
+
+        // First attempt - OK
+        when(store.getLatestByMsisdn(msisdn)).thenReturn(Optional.empty());
+        otpService.requestCode(msisdn);
+
+        // Second attempt - OK
+        var record1 = new OtpStore.OtpRecord(
+                msisdn, "req1", "111111", Instant.now(), Instant.now().plusSeconds(60),
+                0, Instant.now(), 1, Instant.now(), 1
+        );
+        when(store.getLatestByMsisdn(msisdn)).thenReturn(Optional.of(record1));
+        otpService.requestCode(msisdn);
+
+        // Third attempt - Should fail
+        var record2 = new OtpStore.OtpRecord(
+                msisdn, "req2", "222222", Instant.now(), Instant.now().plusSeconds(60),
+                0, Instant.now(), 2, record1.intervalStartAt(), 2
+        );
+        when(store.getLatestByMsisdn(msisdn)).thenReturn(Optional.of(record2));
+        
+        var ex = assertThrows(OtpException.class, () -> otpService.requestCode(msisdn));
+        assertEquals("Rate limit exceeded. Try again later.", ex.getMessage());
+        assertEquals(OtpService.RequestError.RATE_LIMIT_EXCEEDED, ex.getError());
+    }
+
+    @Test
+    void shouldEnforceDailyLimit() {
+        properties.setPhoneMask("7xxxxxxxxxx");
+        properties.setDailyLimit(1);
+        properties.setMinResendIntervalSec(0);
+        String msisdn = "79001112233";
+
+        var record = new OtpStore.OtpRecord(
+                msisdn, "req1", "111111", Instant.now(), Instant.now().plusSeconds(60),
+                0, Instant.now(), 1, Instant.now(), 1
+        );
+        when(store.getLatestByMsisdn(msisdn)).thenReturn(Optional.of(record));
+
+        var ex = assertThrows(OtpException.class, () -> otpService.requestCode(msisdn));
+        assertEquals("Too many requests. Try again later.", ex.getMessage());
+        assertEquals(OtpService.RequestError.DAILY_LIMIT_EXCEEDED, ex.getError());
+    }
+
+    @Test
+    void shouldEnforceMinResendInterval() {
+        properties.setPhoneMask("7xxxxxxxxxx");
+        properties.setMinResendIntervalSec(30);
+        String msisdn = "79001112233";
+
+        var record = new OtpStore.OtpRecord(
+                msisdn, "req1", "111111", Instant.now(), Instant.now().plusSeconds(60),
+                0, Instant.now(), 1, Instant.now(), 1
+        );
+        when(store.getLatestByMsisdn(msisdn)).thenReturn(Optional.of(record));
+
+        var ex = assertThrows(OtpException.class, () -> otpService.requestCode(msisdn));
+        assertEquals("Too many requests. Try again later.", ex.getMessage());
+        assertEquals(OtpService.RequestError.TOO_SOON, ex.getError());
     }
 }

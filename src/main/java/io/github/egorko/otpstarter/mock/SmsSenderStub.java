@@ -2,13 +2,11 @@ package io.github.egorko.otpstarter.mock;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
 import io.github.egorko.otpstarter.service.SmsSender;
 
 /**
  * Заглушка для {@link SmsSender}, которая просто логирует отправляемые коды.
  */
-@Component
 public class SmsSenderStub implements SmsSender {
     private static final Logger log = LoggerFactory.getLogger(SmsSenderStub.class);
 

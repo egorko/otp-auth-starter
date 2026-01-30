@@ -1,8 +1,8 @@
 package io.github.egorko.otpstarter.service;
 
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.stereotype.Service;
 import io.github.egorko.otpstarter.properties.OtpProperties;
+import io.github.egorko.otpstarter.exception.OtpException;
 
 import java.security.SecureRandom;
 import java.time.Instant;
@@ -15,7 +15,6 @@ import java.util.UUID;
  * Обеспечивает генерацию, отправку и проверку кодов.
  */
 @Slf4j
-@Service
 public class OtpService {
 
     private final OtpStore store;
@@ -52,7 +51,7 @@ public class OtpService {
      *
      * @param rawMsisdn номер телефона в любом формате
      * @return результат запроса {@link RequestResult}
-     * @throws IllegalStateException если превышен дневной лимит запросов
+     * @throws OtpException если превышены лимиты (дневной или интервальный)
      * @throws IllegalArgumentException если формат номера невалиден
      */
     public RequestResult requestCode(String rawMsisdn) {
@@ -63,21 +62,47 @@ public class OtpService {
         var latestOpt = store.getLatestByMsisdn(msisdn);
         if (latestOpt.isPresent()) {
             var latest = latestOpt.get();
-            // 1) Сначала соблюдаем минимальный интервал между повторами и возвращаем действующий код (в dev-режиме)
-            if (now.isBefore(latest.lastSentAt().plusSeconds(properties.getMinResendIntervalSec()))) {
-                var nextAllowed = latest.lastSentAt().plusSeconds(properties.getMinResendIntervalSec());
-                int retryAfterSec = (int) (nextAllowed.getEpochSecond() - now.getEpochSecond());
-                return new RequestResult(latest.requestId(), Math.max(retryAfterSec, 0), nextAllowed, properties.isDevReturnCode() ? latest.code() : null);
+            // 1) Сначала соблюдаем минимальный интервал между повторами
+            if (properties.getMinResendIntervalSec()>0 && now.isBefore(latest.lastSentAt().plusSeconds(properties.getMinResendIntervalSec()))) {
+                throw new OtpException("Too many requests. Try again later.", RequestError.TOO_SOON);
             }
             // 2) Затем проверяем дневной лимит: по достижении — не выдаём новый код и не раскрываем devDebugCode
             int sentToday = latest.sentCountToday();
-            if (sentToday >= properties.getDailyLimit()) {
-                throw new IllegalStateException("Too many requests. Try again later.");
+            if (properties.getDailyLimit()>0 && sentToday >= properties.getDailyLimit()) {
+                throw new OtpException("Too many requests. Try again later.", RequestError.DAILY_LIMIT_EXCEEDED);
+            }
+            // 3) Проверяем интервальный лимит (например, 3 попытки за 10 минут)
+            if (properties.getRateLimitCount() > 0) {
+                Instant intervalStart = latest.intervalStartAt();
+                int sentInInterval = latest.sentCountInInterval();
+                if (now.isBefore(intervalStart.plusSeconds(properties.getRateLimitIntervalMin() * 60L))) {
+                    if (sentInInterval >= properties.getRateLimitCount()) {
+                        throw new OtpException("Rate limit exceeded. Try again later.", RequestError.RATE_LIMIT_EXCEEDED);
+                    }
+                }
             }
         }
 
         String code = generateNumericCode(properties.getCodeLength());
         String requestId = UUID.randomUUID().toString();
+
+        Instant intervalStartAt;
+        int sentCountInInterval;
+
+        if (latestOpt.isPresent()) {
+            var latest = latestOpt.get();
+            if (now.isBefore(latest.intervalStartAt().plusSeconds(properties.getRateLimitIntervalMin() * 60L))) {
+                intervalStartAt = latest.intervalStartAt();
+                sentCountInInterval = latest.sentCountInInterval() + 1;
+            } else {
+                intervalStartAt = now;
+                sentCountInInterval = 1;
+            }
+        } else {
+            intervalStartAt = now;
+            sentCountInInterval = 1;
+        }
+
         var record = new OtpStore.OtpRecord(
                 msisdn,
                 requestId,
@@ -86,7 +111,9 @@ public class OtpService {
                 now.plusSeconds(properties.getTtlSec()),
                 0,
                 now,
-                latestOpt.map(r -> sameUtcDay(r.lastSentAt(), now) ? r.sentCountToday() + 1 : 1).orElse(1)
+                latestOpt.map(r -> sameUtcDay(r.lastSentAt(), now) ? r.sentCountToday() + 1 : 1).orElse(1),
+                intervalStartAt,
+                sentCountInInterval
         );
         store.save(record);
         sender.sendSms(msisdn, code);
@@ -95,11 +122,40 @@ public class OtpService {
     }
 
     /**
+     * Возможные ошибки при запросе OTP.
+     */
+    public enum RequestError {
+        /** Превышен дневной лимит на количество отправленных кодов. */
+        DAILY_LIMIT_EXCEEDED,
+        /** Превышен лимит запросов (rate limit) за определенный интервал времени. */
+        RATE_LIMIT_EXCEEDED,
+        /** Слишком частые запросы (не соблюден минимальный интервал между отправками). */
+        TOO_SOON
+    }
+
+    /**
+     * Возможные причины результата проверки OTP.
+     */
+    public enum Reason {
+        /** Успешное выполнение проверки. */
+        SUCCESS,
+        /** Системная ошибка (например, запись о коде не найдена). */
+        SYSTEM_ERROR,
+        /** Срок действия кода истек. */
+        EXPIRED,
+        /** Превышено максимальное количество попыток ввода кода. */
+        MAX_ATTEMPTS_REACHED,
+        /** Введен неверный код. */
+        WRONG_CODE
+    }
+
+    /**
      * Результат проверки кода.
      *
      * @param success true, если код верный и не просрочен
+     * @param reason детали результата проверки
      */
-    public record VerifyResult(boolean success) {}
+    public record VerifyResult(boolean success, Reason reason) {}
 
     /**
      * Проверить введенный пользователем код.
@@ -122,25 +178,29 @@ public class OtpService {
         var now = Instant.now();
         var recOpt = (requestId != null) ? store.get(msisdn, requestId) : store.get(msisdn);
 
-        if (recOpt.isEmpty()) return new VerifyResult(false);
+        if (recOpt.isEmpty()) return new VerifyResult(false, Reason.SYSTEM_ERROR);
         var rec = recOpt.get();
 
         if (now.isAfter(rec.expiresAt())) {
             store.delete(msisdn, rec.requestId());
-            return new VerifyResult(false);
+            return new VerifyResult(false, Reason.EXPIRED);
         }
         if (rec.attempts() + 1 > properties.getMaxAttempts()) {
             store.delete(msisdn, rec.requestId());
-            return new VerifyResult(false);
+            return new VerifyResult(false, Reason.MAX_ATTEMPTS_REACHED);
         }
         if (!rec.code().equals(code)) {
-            var updated = new OtpStore.OtpRecord(rec.msisdn(), rec.requestId(), rec.code(), rec.createdAt(), rec.expiresAt(), rec.attempts() + 1, rec.lastSentAt(), rec.sentCountToday());
+            var updated = new OtpStore.OtpRecord(
+                    rec.msisdn(), rec.requestId(), rec.code(), rec.createdAt(), rec.expiresAt(),
+                    rec.attempts() + 1, rec.lastSentAt(), rec.sentCountToday(),
+                    rec.intervalStartAt(), rec.sentCountInInterval()
+            );
             store.save(updated);
-            return new VerifyResult(false);
+            return new VerifyResult(false, Reason.WRONG_CODE);
         }
         // success
         store.delete(msisdn, rec.requestId());
-        return new VerifyResult(true);
+        return new VerifyResult(true, Reason.SUCCESS);
     }
 
     /**
