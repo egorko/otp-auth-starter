@@ -8,7 +8,7 @@ plugins {
 }
 
 group = 'io.github.egorko'
-version = '0.0.5-SNAPSHOT'
+version = '0.0.5'
 description = 'otp-starter'
 
 java {
