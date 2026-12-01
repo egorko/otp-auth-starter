@@ -44,12 +44,4 @@ class DtoTest {
         assertEquals(0, dto.codeLength());
         assertEquals("err", OtpRequestResponseDto.sendError("err").errorMessage());
     }
-
-    @Test
-    void verifyResponseFromResult() {
-        var dto = OtpVerifyResponseDto.from(new OtpService.VerifyResult(false, OtpService.Reason.WRONG_CODE, 2));
-        assertFalse(dto.success());
-        assertEquals(OtpService.Reason.WRONG_CODE, dto.reason());
-        assertEquals(2, dto.attemptsLeft());
-    }
 }

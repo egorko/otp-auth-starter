@@ -72,8 +72,14 @@ public interface OtpStore {
     default void replaceCode(OtpRecord record);                      // новый код, прежние инвалидируются
     default Optional<AttemptResult> incrementAttempts(String msisdn, String requestId, int maxAttempts); // атомарно, не выше maxAttempts
     default boolean consume(String msisdn, String requestId);        // атомарно удалить код после успеха
+    default void rollbackSend(String msisdn, SendCounters previousCounters, SendCounters sentCounters,
+                              OtpRecord previousCode, String sentRequestId); // откат при сбое SmsSender
 }
 ```
+`rollbackSend` вызывается, если `SmsSender` бросил исключение: условно (только если текущий код номера -
+`sentRequestId`, а счётчики равны `sentCounters`) возвращает прежние счётчики и прежний код (`null` - их не было),
+не затирая данные параллельного запроса. Реализация по умолчанию для старых хранилищ неатомарна: возвращает прежнюю
+запись с кодом (счётчики у них внутри неё) или удаляет новую, если прежней не было.
 Старые реализации, переопределяющие только абстрактные методы, продолжают работать, но счётчики
 отправок у них живут внутри записи с кодом и теряются при её удалении. Для промышленного
 использования переопределите default-методы, храня счётчики отдельно и выполняя операции атомарно.
@@ -92,6 +98,13 @@ public interface OtpStore {
 ```java
 OtpService.RequestResult result = otpService.requestCode("79991234567");
 ```
+
+Если `SmsSender.sendSms` бросает исключение, `requestCode` перед пробросом возвращает счётчики отправок и прежний код
+в состояние до запроса (`OtpStore.rollbackSend`): сбой шлюза не тратит лимиты и не инвалидирует прежний код, повторный
+запрос не упирается в `TOO_SOON`. Исключение шлюза пробрасывается как есть, без обёртки в `OtpException`;
+если упал и сам откат, его исключение добавляется в `suppressed`. Обрабатывать сбой (например, ответить 502) должно
+приложение. Реализация `SmsSender` обязана бросать исключение при неудаче, а не глотать её: иначе пользователь
+получит «код отправлен», а SMS не уйдёт.
 
 ### Проверка кода
 ```java

@@ -108,6 +108,14 @@ public class InMemoryOtpStore implements OtpStore {
     }
 
     @Override
+    public void rollbackSend(String msisdn, SendCounters previousCounters, SendCounters sentCounters,
+                             OtpRecord previousCode, String sentRequestId) {
+        codes.compute(msisdn, (m, cur) ->
+                cur != null && cur.requestId().equals(sentRequestId) ? previousCode : cur);
+        counters.compute(msisdn, (m, cur) -> sentCounters.equals(cur) ? previousCounters : cur);
+    }
+
+    @Override
     public Optional<AttemptResult> incrementAttempts(String msisdn, String requestId, int maxAttempts) {
         Instant now = clock.instant();
         AttemptResult[] out = new AttemptResult[1];

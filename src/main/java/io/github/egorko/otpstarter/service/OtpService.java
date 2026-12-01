@@ -15,6 +15,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Сервис для управления процессом одноразовых паролей (OTP).
@@ -90,6 +91,9 @@ public class OtpService {
      * @return результат запроса {@link RequestResult}
      * @throws OtpException если превышены лимиты (минимальный интервал, дневной или интервальный)
      * @throws InvalidMsisdnException если формат номера невалиден
+     * @throws RuntimeException исключение {@link SmsSender#sendSms} пробрасывается как есть (без обёртки): перед этим
+     *         счётчики отправок и прежний код возвращаются в состояние до запроса
+     *         ({@link OtpStore#rollbackSend}), так что сбой шлюза не расходует лимиты и не инвалидирует прежний код
      */
     public RequestResult requestCode(String rawMsisdn) {
         String msisdn = normalizeMsisdn(rawMsisdn);
@@ -98,7 +102,13 @@ public class OtpService {
         var now = clock.instant();
 
         // Атомарно: проверка лимитов и увеличение счётчиков отправок. При превышении бросает OtpException.
-        var counters = store.updateSendCounters(msisdn, current -> nextCounters(current, now));
+        // Прежние счётчики запоминаются для отката, если SMS не уйдёт (updater получает актуальное значение).
+        var previousCounters = new AtomicReference<OtpStore.SendCounters>();
+        var counters = store.updateSendCounters(msisdn, current -> {
+            previousCounters.set(current);
+            return nextCounters(current, now);
+        });
+        var previousCode = store.get(msisdn).orElse(null);
 
         String code = generateNumericCode(properties.getCodeLength());
         String requestId = UUID.randomUUID().toString();
@@ -116,7 +126,17 @@ public class OtpService {
                 counters.sentCountInInterval()
         );
         store.replaceCode(record);
-        sender.sendSms(msisdn, code);
+        try {
+            sender.sendSms(msisdn, code);
+        } catch (RuntimeException e) {
+            // SMS не ушла: возвращаем счётчики и прежний код, чтобы сбой шлюза не съедал лимиты пользователя.
+            try {
+                store.rollbackSend(msisdn, previousCounters.get(), counters, previousCode, requestId);
+            } catch (RuntimeException rollbackFailure) {
+                e.addSuppressed(rollbackFailure);
+            }
+            throw e;
+        }
         var nextAllowed = now.plusSeconds(properties.getMinResendIntervalSec());
         return new RequestResult(requestId, properties.getMinResendIntervalSec(), nextAllowed,
                 properties.isDevReturnCode() ? code : null,

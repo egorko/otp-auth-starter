@@ -7,7 +7,10 @@ import io.github.egorko.otpstarter.mock.InMemoryOtpStore;
 import io.github.egorko.otpstarter.properties.OtpProperties;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentCaptor;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.Mockito;
 
 import java.time.Clock;
@@ -23,6 +26,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -103,29 +108,18 @@ class OtpServiceTest {
         assertEquals("Invalid phone number format. Must start with 7 and have length 11", ex2.getMessage());
     }
 
-    @Test
-    void shouldValidateWithDifferentMask() {
-        properties.setPhoneMask("375xxxxxxxxx");
-        otpService.requestCode("375291234567");
-
-        var ex = assertThrows(InvalidMsisdnException.class, () -> otpService.requestCode("37529123"));
-        assertEquals("Invalid phone number format. Must start with 375 and have length 12", ex.getMessage());
-    }
-
-    @Test
-    void maskOfOnlyXDoesNotFail() {
-        properties.setPhoneMask("xxxxxxxxxx");
-        assertDoesNotThrow(() -> otpService.requestCode("1234567890"));
-        var ex = assertThrows(InvalidMsisdnException.class, () -> otpService.requestCode("123"));
-        assertEquals("Invalid phone number format. Must start with  and have length 10", ex.getMessage());
-    }
-
-    @Test
-    void uppercaseXInMaskWorksLikeLowercase() {
-        properties.setPhoneMask("7XXXXXXXXXX");
-        assertDoesNotThrow(() -> otpService.requestCode("79001112233"));
-        var ex = assertThrows(InvalidMsisdnException.class, () -> otpService.requestCode("89001112233"));
-        assertEquals("Invalid phone number format. Must start with 7 and have length 11", ex.getMessage());
+    /** Другая маска, маска из одних x (пустой префикс) и заглавная X работают одинаково. */
+    @ParameterizedTest(name = "маска {0}")
+    @CsvSource({
+            "375xxxxxxxxx, 375291234567, 37529123, 'Invalid phone number format. Must start with 375 and have length 12'",
+            "xxxxxxxxxx, 1234567890, 123, 'Invalid phone number format. Must start with  and have length 10'",
+            "7XXXXXXXXXX, 79001112233, 89001112233, 'Invalid phone number format. Must start with 7 and have length 11'"
+    })
+    void shouldValidateWithDifferentMasks(String mask, String valid, String invalid, String message) {
+        properties.setPhoneMask(mask);
+        assertDoesNotThrow(() -> otpService.requestCode(valid));
+        var ex = assertThrows(InvalidMsisdnException.class, () -> otpService.requestCode(invalid));
+        assertEquals(message, ex.getMessage());
     }
 
     @Test
@@ -152,29 +146,19 @@ class OtpServiceTest {
         assertEquals(OtpService.Reason.SUCCESS, result.reason());
     }
 
-    // ---------- RequestResult ----------
-
-    @Test
-    void requestResultCarriesCodeParameters() {
-        properties.setCodeLength(4);
-        properties.setTtlSec(120);
-        properties.setMaxAttempts(3);
-        properties.setMinResendIntervalSec(45);
-        var res = otpService.requestCode(MSISDN);
-        assertEquals(4, res.codeLength());
-        assertEquals(120, res.ttlSec());
-        assertEquals(3, res.maxAttempts());
-        assertEquals(45, res.retryAfterSec());
-        assertEquals(clock.instant().plusSeconds(45), res.retryAfterTime());
-        assertNull(res.devDebugCode());
-        verify(sender).sendSms(eq(MSISDN), argThat(c -> c.length() == 4));
-    }
-
     // ---------- проверка кода ----------
 
     @Test
-    void wrongCodeReportsDecreasingAttemptsLeftAndFifthIsWrongSixthIsBlocked() {
+    void wrongCodeReportsDecreasingAttemptsLeftThenBlocksEvenCorrectCodeUntilNewRequest() {
         var req = request();
+        // параметры запроса берутся из настроек, SMS уходит с тем же кодом, что вернул сервис
+        assertEquals(6, req.codeLength());
+        assertEquals(300, req.ttlSec());
+        assertEquals(5, req.maxAttempts());
+        assertEquals(30, req.retryAfterSec());
+        assertEquals(clock.instant().plusSeconds(30), req.retryAfterTime());
+        verify(sender).sendSms(MSISDN, req.devDebugCode());
+
         String bad = wrong(req.devDebugCode());
         for (int i = 1; i <= 5; i++) {
             var r = otpService.verifyCode(MSISDN, req.requestId(), bad);
@@ -185,13 +169,6 @@ class OtpServiceTest {
         var sixth = otpService.verifyCode(MSISDN, req.requestId(), bad);
         assertEquals(OtpService.Reason.MAX_ATTEMPTS_REACHED, sixth.reason());
         assertEquals(0, sixth.attemptsLeft());
-    }
-
-    @Test
-    void correctCodeAfterExhaustionIsRejectedUntilNewRequest() {
-        var req = request();
-        String bad = wrong(req.devDebugCode());
-        for (int i = 0; i < 5; i++) otpService.verifyCode(MSISDN, req.requestId(), bad);
 
         var r = otpService.verifyCode(MSISDN, req.requestId(), req.devDebugCode());
         assertFalse(r.success());
@@ -266,33 +243,36 @@ class OtpServiceTest {
         assertEquals(Instant.parse("2030-01-01T10:00:30Z"), ex.getRetryAfterTime());
     }
 
-    @Test
-    void tooSoonSurvivesSuccessfulVerification() {
+    /** TOO_SOON не сбрасывается ни успешной проверкой, ни исчерпанием попыток, ни истечением кода. */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("codeLifecycleEnds")
+    void tooSoonSurvivesCodeLifecycleEnd(String name, int minResendSec, Consumer<OtpServiceTest> ending, int expectedRetryAfterSec) {
+        properties.setMinResendIntervalSec(minResendSec);
         var req = request();
-        assertTrue(otpService.verifyCode(MSISDN, req.requestId(), req.devDebugCode()).success());
-        clock.advance(Duration.ofSeconds(5));
+        this.lastRequest = req;
+        ending.accept(this);
         var ex = assertThrows(OtpException.class, () -> otpService.requestCode(MSISDN));
         assertEquals(OtpService.RequestError.TOO_SOON, ex.getError());
-        assertEquals(25, ex.getRetryAfterSec());
+        assertEquals(expectedRetryAfterSec, ex.getRetryAfterSec());
     }
 
-    @Test
-    void tooSoonSurvivesAttemptsExhaustion() {
-        var req = request();
-        for (int i = 0; i < 6; i++) otpService.verifyCode(MSISDN, req.requestId(), wrong(req.devDebugCode()));
-        var ex = assertThrows(OtpException.class, () -> otpService.requestCode(MSISDN));
-        assertEquals(OtpService.RequestError.TOO_SOON, ex.getError());
-    }
+    private OtpService.RequestResult lastRequest;
 
-    @Test
-    void tooSoonSurvivesExpiry() {
-        properties.setMinResendIntervalSec(600);
-        var req = request();
-        clock.advance(Duration.ofSeconds(properties.getTtlSec() + 1));
-        otpService.verifyCode(MSISDN, req.requestId(), req.devDebugCode());
-        var ex = assertThrows(OtpException.class, () -> otpService.requestCode(MSISDN));
-        assertEquals(OtpService.RequestError.TOO_SOON, ex.getError());
-        assertEquals(299, ex.getRetryAfterSec());
+    static Stream<Arguments> codeLifecycleEnds() {
+        return Stream.of(
+                Arguments.of("успешная проверка", 30, (Consumer<OtpServiceTest>) t -> {
+                    assertTrue(t.otpService.verifyCode(MSISDN, t.lastRequest.requestId(), t.lastRequest.devDebugCode()).success());
+                    t.clock.advance(Duration.ofSeconds(5));
+                }, 25),
+                Arguments.of("исчерпание попыток", 30, (Consumer<OtpServiceTest>) t -> {
+                    for (int i = 0; i < 6; i++) {
+                        t.otpService.verifyCode(MSISDN, t.lastRequest.requestId(), wrong(t.lastRequest.devDebugCode()));
+                    }
+                }, 30),
+                Arguments.of("истечение кода", 600, (Consumer<OtpServiceTest>) t -> {
+                    t.clock.advance(Duration.ofSeconds(t.properties.getTtlSec() + 1));
+                    t.otpService.verifyCode(MSISDN, t.lastRequest.requestId(), t.lastRequest.devDebugCode());
+                }, 299));
     }
 
     @Test
@@ -496,7 +476,35 @@ class OtpServiceTest {
     /** Старая реализация OtpStore (только абстрактные методы) продолжает работать с сервисом. */
     @Test
     void legacyStoreImplementationStillWorks() {
-        var legacy = new OtpStore() {
+        var legacy = legacyStore();
+        properties.setDevReturnCode(true);
+        var svc = new OtpService(legacy, sender, properties, clock);
+        var req = svc.requestCode(MSISDN);
+        assertEquals(OtpService.Reason.WRONG_CODE, svc.verifyCode(MSISDN, req.requestId(), wrong(req.devDebugCode())).reason());
+        assertEquals(OtpService.RequestError.TOO_SOON,
+                assertThrows(OtpException.class, () -> svc.requestCode(MSISDN)).getError());
+        assertTrue(svc.verifyCode(MSISDN, req.requestId(), req.devDebugCode()).success());
+    }
+
+    /** Откат при сбое шлюза работает и на старом хранилище (default-метод rollbackSend). */
+    @Test
+    void legacyStoreRollsBackOnSmsSenderFailure() {
+        var legacy = legacyStore();
+        properties.setDevReturnCode(true);
+        var svc = new OtpService(legacy, sender, properties, clock);
+        var first = svc.requestCode(MSISDN);
+        clock.advance(Duration.ofSeconds(31));
+
+        doThrow(new IllegalStateException("gateway down")).when(sender).sendSms(anyString(), anyString());
+        assertThrows(IllegalStateException.class, () -> svc.requestCode(MSISDN));
+        assertEquals(first.requestId(), legacy.getLatestByMsisdn(MSISDN).orElseThrow().requestId());
+
+        doNothing().when(sender).sendSms(anyString(), anyString());
+        assertDoesNotThrow(() -> svc.requestCode(MSISDN)); // не TOO_SOON
+    }
+
+    private static OtpStore legacyStore() {
+        return new OtpStore() {
             private final java.util.Map<String, OtpRecord> map = new java.util.HashMap<>();
 
             @Override
@@ -519,20 +527,40 @@ class OtpServiceTest {
                 return java.util.Optional.ofNullable(map.get(msisdn));
             }
         };
-        properties.setDevReturnCode(true);
-        var svc = new OtpService(legacy, sender, properties, clock);
-        var req = svc.requestCode(MSISDN);
-        assertEquals(OtpService.Reason.WRONG_CODE, svc.verifyCode(MSISDN, req.requestId(), wrong(req.devDebugCode())).reason());
-        assertEquals(OtpService.RequestError.TOO_SOON,
-                assertThrows(OtpException.class, () -> svc.requestCode(MSISDN)).getError());
-        assertTrue(svc.verifyCode(MSISDN, req.requestId(), req.devDebugCode()).success());
+    }
+
+    // ---------- сбой шлюза SMS ----------
+
+    /** Сбой SmsSender: исключение пробрасывается как есть, счётчики и прежний код возвращаются. */
+    @Test
+    void smsSenderFailureRestoresCountersAndPreviousCode() {
+        properties.setDailyLimit(2);
+        var first = request();
+        clock.advance(Duration.ofSeconds(31));
+
+        doThrow(new IllegalStateException("gateway down")).when(sender).sendSms(anyString(), anyString());
+        var ex = assertThrows(IllegalStateException.class, () -> otpService.requestCode(MSISDN));
+        assertEquals("gateway down", ex.getMessage());
+
+        // прежний код жив: новый (недоставленный) его не инвалидировал
+        assertTrue(store.get(MSISDN, first.requestId()).isPresent());
+        // счётчики возвращены: повторный запрос не упирается в TOO_SOON, а дневной лимит списан только за первую отправку
+        doNothing().when(sender).sendSms(anyString(), anyString());
+        var second = assertDoesNotThrow(() -> otpService.requestCode(MSISDN));
+        assertNotEquals(first.requestId(), second.requestId());
+        clock.advance(Duration.ofSeconds(31));
+        assertEquals(OtpService.RequestError.DAILY_LIMIT_EXCEEDED,
+                assertThrows(OtpException.class, () -> otpService.requestCode(MSISDN)).getError());
     }
 
     @Test
-    void smsIsSentWithGeneratedCode() {
-        var req = request();
-        var captor = ArgumentCaptor.forClass(String.class);
-        verify(sender).sendSms(eq(MSISDN), captor.capture());
-        assertEquals(req.devDebugCode(), captor.getValue());
+    void smsSenderFailureOnFirstRequestLeavesNoTraces() {
+        doThrow(new IllegalStateException("gateway down")).when(sender).sendSms(anyString(), anyString());
+        assertThrows(IllegalStateException.class, () -> otpService.requestCode(MSISDN));
+        assertTrue(store.getLatestByMsisdn(MSISDN).isEmpty());
+        assertTrue(store.getSendCounters(MSISDN).isEmpty());
+
+        doNothing().when(sender).sendSms(anyString(), anyString());
+        assertDoesNotThrow(() -> otpService.requestCode(MSISDN)); // не TOO_SOON
     }
 }

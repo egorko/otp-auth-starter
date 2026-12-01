@@ -145,6 +145,35 @@ public interface OtpStore {
     }
 
     /**
+     * Откатить результат неудавшейся отправки: вернуть счётчики и код, какими они были до запроса.
+     * Вызывается {@link OtpService#requestCode(String)}, если {@link SmsSender} бросил исключение.
+     * Откат условный: код возвращается только если текущий код номера всё ещё {@code sentRequestId},
+     * счётчики - только если они равны {@code sentCounters}; если параллельный запрос уже что-то изменил,
+     * его данные не затираются.
+     * <p>
+     * Реализация по умолчанию неатомарна и рассчитана на старые хранилища, где счётчики живут внутри записи
+     * с кодом: возвращает прежнюю запись (или удаляет новую, если прежней не было).
+     *
+     * @param msisdn номер телефона
+     * @param previousCounters счётчики до запроса ({@code null}, если их не было)
+     * @param sentCounters счётчики, записанные этим запросом
+     * @param previousCode запись с кодом до запроса ({@code null}, если её не было)
+     * @param sentRequestId идентификатор запроса, чей код был записан и не доставлен
+     */
+    default void rollbackSend(String msisdn, SendCounters previousCounters, SendCounters sentCounters,
+                              OtpRecord previousCode, String sentRequestId) {
+        getLatestByMsisdn(msisdn)
+                .filter(cur -> cur.requestId().equals(sentRequestId))
+                .ifPresent(cur -> {
+                    if (previousCode != null) {
+                        replaceCode(previousCode);
+                    } else {
+                        delete(msisdn, sentRequestId);
+                    }
+                });
+    }
+
+    /**
      * Атомарно увеличить счётчик неверных попыток, но не выше {@code maxAttempts}.
      * Запись не удаляется.
      *
