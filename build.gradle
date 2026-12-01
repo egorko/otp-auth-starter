@@ -8,13 +8,12 @@ plugins {
 }
 
 group = 'io.github.egorko'
-version = '0.0.4-SNAPSHOT'
-//version = '0.0.2-SNAPSHOT'
+version = '0.0.5-SNAPSHOT'
 description = 'otp-starter'
 
 java {
     toolchain {
-        languageVersion = JavaLanguageVersion.of(25)
+        languageVersion = JavaLanguageVersion.of(21)
     }
     withSourcesJar()
     withJavadocJar()
